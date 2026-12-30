@@ -1,11 +1,4 @@
---[[
-    Xnhau Hub | Blox Fruits
-    Logo: rbxassetid://103851320315196
-    Chức năng: Fix Lag, Speed/Jump Slider, Noclip (đứng trên nền),
-    ESP Mob/Player xuyên đảo, Teleport theo Sea (tốc độ 220),
-    Auto Farm Level, Auto Farm Kẹo, Anti-AFK.
---]]
-
+--[[ Xnhau Hub | PHẦN 1: Logic + Khung UI ]]
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -14,31 +7,25 @@ local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 local Lighting = game:GetService("Lighting")
 local CoreGui = game:GetService("CoreGui")
+local CollectionService = game:GetService("CollectionService")
 local LP = Players.LocalPlayer
 
 local LOGO = "rbxassetid://103851320315196"
 local ACCENT = Color3.fromRGB(60, 170, 255)
+local GRAY = Color3.fromRGB(65, 70, 90)
 
 local CommF
 pcall(function()
     CommF = ReplicatedStorage:WaitForChild("Remotes", 5):WaitForChild("CommF_", 5)
 end)
 
--- ==================== STATE ====================
 local State = {
-    Speed = 16,
-    Jump = 50,
-    TeleSpeed = 220,
-    NoClip = false,
-    ESPMob = false,
-    ESPPlayer = false,
-    AutoLevel = false,
-    AutoCandy = false,
-    ESPObjects = {},
-    Threads = {},
+    Speed = 16, Jump = 50, TeleSpeed = 220,
+    NoClip = false, ESPMob = false, ESPPlayer = false, ESPChest = false,
+    AutoLevel = false, AutoCandy = false, AutoChest = false,
+    ESPObjects = {}, Threads = {}
 }
 
--- ==================== SEA DETECT ====================
 local function getSea()
     local id = game.PlaceId
     if id == 2753915549 or id == 85211729168715 then return 1 end
@@ -47,19 +34,14 @@ local function getSea()
     return 1
 end
 
--- ==================== HELPERS ====================
-local function getChar()
-    return LP.Character or LP.CharacterAdded:Wait()
-end
+local function getChar() return LP.Character or LP.CharacterAdded:Wait() end
+local function getRoot() local c = getChar() return c and c:FindFirstChild("HumanoidRootPart") end
+local function getHum() local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
 
-local function getRoot()
-    local c = getChar()
-    return c and c:FindFirstChild("HumanoidRootPart")
-end
-
-local function getHum()
-    local c = getChar()
-    return c and c:FindFirstChildOfClass("Humanoid")
+local function getLevel()
+    local ok, lvl = pcall(function() return LP.Data.Level.Value end)
+    if ok and lvl then return lvl end
+    return LP:GetAttribute("Level") or 1
 end
 
 local function applySpeedJump()
@@ -71,18 +53,17 @@ local function applySpeedJump()
     end
 end
 
-LP.CharacterAdded:Connect(function()
-    task.wait(0.5)
-    applySpeedJump()
-end)
+LP.CharacterAdded:Connect(function() task.wait(0.5) applySpeedJump() end)
+task.spawn(function() while true do task.wait(0.5) applySpeedJump() end end)
 
 local function tpTo(cf)
     local root = getRoot()
     if not root then return end
     local dist = (root.Position - cf.Position).Magnitude
     local t = math.max(dist / State.TeleSpeed, 0.01)
-    TweenService:Create(root, TweenInfo.new(t, Enum.EasingStyle.Linear), {CFrame = cf + Vector3.new(0, 3, 0)}):Play()
-    task.wait(t + 0.03)
+    local tw = TweenService:Create(root, TweenInfo.new(t, Enum.EasingStyle.Linear), {CFrame = cf + Vector3.new(0, 3, 0)})
+    tw:Play()
+    return tw, t
 end
 
 local function attack()
@@ -91,15 +72,13 @@ local function attack()
     for _, t in pairs(c:GetChildren()) do
         if t:IsA("Tool") then pcall(function() t:Activate() end) end
     end
+    pcall(function() VirtualUser:ClickButton1(Vector2.new()) end)
 end
 
 local function requestEntrance(pos)
-    if CommF then
-        pcall(function() CommF:InvokeServer("requestEntrance", pos) end)
-    end
+    if CommF then pcall(function() CommF:InvokeServer("requestEntrance", pos) end) end
 end
 
--- ==================== FIX LAG ====================
 local function fixLag()
     pcall(function()
         settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
@@ -122,38 +101,28 @@ local function fixLag()
     end)
 end
 
--- ==================== NOCLIP (ĐỨNG TRÊN NỀN) ====================
 local noclipConn
 local function setNoclip(on)
     State.NoClip = on
     if noclipConn then noclipConn:Disconnect() noclipConn = nil end
     if not on then
         local c = getChar()
-        if c then
-            for _, p in pairs(c:GetDescendants()) do
-                if p:IsA("BasePart") then p.CanCollide = true end
-            end
-        end
+        if c then for _, p in pairs(c:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = true end end end
         return
     end
-
-    local rayParams = RaycastParams.new()
-    rayParams.FilterType = Enum.RaycastFilterType.Exclude
-
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
     noclipConn = RunService.Heartbeat:Connect(function()
         local char = LP.Character
         if not char then return end
-        rayParams.FilterDescendantsInstances = {char}
-        for _, p in pairs(char:GetDescendants()) do
-            if p:IsA("BasePart") then p.CanCollide = false end
-        end
+        rp.FilterDescendantsInstances = {char}
+        for _, p in pairs(char:GetDescendants()) do if p:IsA("BasePart") then p.CanCollide = false end end
         local root = char:FindFirstChild("HumanoidRootPart")
         if root then
-            local res = workspace:Raycast(root.Position, Vector3.new(0, -4.5, 0), rayParams)
+            local res = workspace:Raycast(root.Position, Vector3.new(0, -4.5, 0), rp)
             if res and root.Velocity.Y <= 0 then
                 root.Velocity = Vector3.new(root.Velocity.X, 0, root.Velocity.Z)
-                local diff = root.Position.Y - res.Position.Y
-                if diff < 3.3 then
+                if root.Position.Y - res.Position.Y < 3.3 then
                     root.CFrame = CFrame.new(res.Position + Vector3.new(0, 3.3, 0))
                 end
             end
@@ -161,74 +130,125 @@ local function setNoclip(on)
     end)
 end
 
--- ==================== ESP ====================
-local hasDrawing = pcall(function() return Drawing end)
 local function removeESP(key)
     local e = State.ESPObjects[key]
     if not e then return end
-    for _, o in pairs(e) do if o and o.Remove then pcall(function() o:Remove() end) end end
+    for _, o in pairs(e) do if o and o.Destroy then pcall(function() o:Destroy() end) end end
     State.ESPObjects[key] = nil
 end
 local function clearESP()
     for k in pairs(State.ESPObjects) do removeESP(k) end
 end
-local function createESP(key, color)
-    if not hasDrawing then return end
+local function createESP(key, target, color, label)
     removeESP(key)
-    local box = Drawing.new("Square") box.Thickness = 1.5 box.Color = color box.Filled = false box.Visible = false
-    local name = Drawing.new("Text") name.Size = 14 name.Color = Color3.new(1,1,1) name.Center = true name.Outline = true name.Visible = false
-    local hp = Drawing.new("Text") hp.Size = 12 hp.Color = Color3.fromRGB(100,255,100) hp.Center = true hp.Outline = true hp.Visible = false
-    State.ESPObjects[key] = {box = box, name = name, hp = hp}
-end
-local function updateESP(target, key, color, label)
-    local e = State.ESPObjects[key]
-    if not e then return end
-    local hrp = target and (target:IsA("BasePart") and target or target:FindFirstChild("HumanoidRootPart"))
-    if not hrp then e.box.Visible=false e.name.Visible=false e.hp.Visible=false return end
-    local cam = workspace.CurrentCamera
-    local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
-    if not onScreen then e.box.Visible=false e.name.Visible=false e.hp.Visible=false return end
-    local d = (hrp.Position - cam.CFrame.Position).Magnitude
-    local sc = math.clamp(1 / d, 0.0018, 0.06)
-    local sz = Vector2.new(1400 * sc, 2200 * sc)
-    e.box.Size = sz
-    e.box.Position = Vector2.new(pos.X - sz.X/2, pos.Y - sz.Y/2)
-    e.box.Color = color
-    e.box.Visible = true
-    e.name.Text = label .. " [" .. math.floor(d) .. "m]"
-    e.name.Position = Vector2.new(pos.X, pos.Y - sz.Y/2 - 18)
-    e.name.Visible = true
-    local hum = target and target:FindFirstChildOfClass("Humanoid")
-    if hum then
-        e.hp.Text = "HP: " .. math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth)
-        e.hp.Position = Vector2.new(pos.X, pos.Y + sz.Y/2 + 4)
-        e.hp.Visible = true
-    else
-        e.hp.Visible = false
-    end
+    local hrp = target:IsA("BasePart") and target or target:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "XnhauESP_" .. tostring(key)
+    gui.Adornee = hrp
+    gui.Size = UDim2.new(0, 120, 0, 44)
+    gui.StudsOffset = Vector3.new(0, 3, 0)
+    gui.AlwaysOnTop = true
+    gui.Parent = hrp
+    local nameL = Instance.new("TextLabel")
+    nameL.BackgroundTransparency = 1
+    nameL.Size = UDim2.new(1, 0, 0, 20)
+    nameL.Text = label
+    nameL.TextColor3 = color
+    nameL.TextStrokeTransparency = 0.3
+    nameL.TextScaled = true
+    nameL.Font = Enum.Font.GothamBold
+    nameL.Parent = gui
+    local hpL = Instance.new("TextLabel")
+    hpL.BackgroundTransparency = 1
+    hpL.Size = UDim2.new(1, 0, 0, 18)
+    hpL.Position = UDim2.new(0, 0, 0.5, 0)
+    hpL.Text = ""
+    hpL.TextColor3 = Color3.fromRGB(120, 255, 120)
+    hpL.TextStrokeTransparency = 0.3
+    hpL.TextScaled = true
+    hpL.Font = Enum.Font.Gotham
+    hpL.Parent = gui
+    State.ESPObjects[key] = {gui = gui, name = nameL, hp = hpL, target = target}
 end
 
-RunService.RenderStepped:Connect(function()
-    if State.ESPMob then
-        for _, obj in pairs(workspace:GetChildren()) do
-            if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and obj ~= getChar() then
-                local k = "m_" .. tostring(obj)
-                if not State.ESPObjects[k] then createESP(k, Color3.fromRGB(255,80,80)) end
-                updateESP(obj, k, Color3.fromRGB(255,80,80), obj.Name)
+task.spawn(function()
+    while true do
+        task.wait(0.25)
+        local lpRoot = getRoot()
+        if State.ESPMob then
+            local found = {}
+            for _, obj in pairs(workspace:GetDescendants()) do
+                if obj:IsA("Model") and obj ~= getChar() then
+                    local hum = obj:FindFirstChildOfClass("Humanoid")
+                    local hrp = obj:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 then
+                        local key = "m_" .. obj:GetFullName()
+                        found[key] = true
+                        if not State.ESPObjects[key] then
+                            createESP(key, obj, Color3.fromRGB(255, 80, 80), obj.Name)
+                        end
+                        local e = State.ESPObjects[key]
+                        if e then
+                            local d = lpRoot and math.floor((hrp.Position - lpRoot.Position).Magnitude) or 0
+                            e.name.Text = obj.Name .. " [" .. d .. "m]"
+                            e.hp.Text = "HP " .. math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth)
+                        end
+                    end
+                end
+            end
+            for key, e in pairs(State.ESPObjects) do
+                if type(key) == "string" and key:find("^m_") and not found[key] then removeESP(key) end
             end
         end
-    end
-    if State.ESPPlayer then
-        for _, p in pairs(Players:GetPlayers()) do
-            if p ~= LP and p.Character then
-                if not State.ESPObjects[p] then createESP(p, Color3.fromRGB(80,255,120)) end
-                updateESP(p.Character, p, Color3.fromRGB(80,255,120), p.Name)
+        if State.ESPPlayer then
+            for _, p in pairs(Players:GetPlayers()) do
+                if p ~= LP and p.Character then
+                    local key = p
+                    local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                    local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp then
+                        if not State.ESPObjects[key] then
+                            createESP(key, p.Character, Color3.fromRGB(80, 255, 120), p.Name)
+                        end
+                        local e = State.ESPObjects[key]
+                        if e then
+                            local d = lpRoot and math.floor((hrp.Position - lpRoot.Position).Magnitude) or 0
+                            e.name.Text = p.Name .. " [" .. d .. "m]"
+                            e.hp.Text = "HP " .. math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth)
+                        end
+                    end
+                end
+            end
+            for key, e in pairs(State.ESPObjects) do
+                if type(key) == "Instance" and key:IsA("Player") then
+                    if not key.Character or not key.Character:FindFirstChild("HumanoidRootPart") then removeESP(key) end
+                end
+            end
+        end
+        if State.ESPChest then
+            for _, obj in pairs(CollectionService:GetTagged("_ChestTagged")) do
+                local key = "c_" .. tostring(obj)
+                if not State.ESPObjects[key] then
+                    createESP(key, obj, Color3.fromRGB(255, 215, 0), "Chest")
+                end
+                local e = State.ESPObjects[key]
+                if e then
+                    local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart")
+                    local d = (part and lpRoot) and math.floor((part.Position - lpRoot.Position).Magnitude) or 0
+                    e.name.Text = "Chest [" .. d .. "m]"
+                    e.hp.Text = ""
+                end
+            end
+            for key, e in pairs(State.ESPObjects) do
+                if type(key) == "string" and key:find("^c_") then
+                    if not e.target or not e.target.Parent then removeESP(key) end
+                end
             end
         end
     end
 end)
 
--- ==================== AUTO FARM LEVEL & CANDY ====================
 local function stopThread(name)
     State[name] = false
     if State.Threads[name] then
@@ -237,46 +257,98 @@ local function stopThread(name)
     end
 end
 
+local QuestMap = {
+    {1, 9, "BanditQuest1", 1, "Bandit", Vector3.new(1045, 27, 1560)},
+    {10, 14, "JungleQuest", 1, "Monkey", Vector3.new(-1448, 67, 11)},
+    {15, 29, "JungleQuest", 2, "Gorilla", Vector3.new(-1129, 40, -525)},
+    {30, 39, "BuggyQuest1", 1, "Pirate", Vector3.new(-1103, 13, 3896)},
+    {40, 59, "BuggyQuest1", 2, "Brute", Vector3.new(-1140, 14, 4322)},
+    {60, 74, "DesertQuest", 1, "Desert Bandit", Vector3.new(924, 6, 4481)},
+    {75, 89, "DesertQuest", 2, "Desert Officer", Vector3.new(1608, 8, 4371)},
+    {90, 99, "SnowQuest", 1, "Snow Bandit", Vector3.new(1354, 87, -1393)},
+    {100, 119, "SnowQuest", 2, "Snowman", Vector3.new(1201, 144, -1550)},
+    {120, 149, "MarineQuest2", 1, "Chief Petty Officer", Vector3.new(-4881, 22, 4273)},
+    {150, 174, "SkyQuest", 1, "Sky Bandit", Vector3.new(-4953, 295, -2899)},
+    {175, 189, "SkyQuest", 2, "Dark Master", Vector3.new(-5259, 391, -2229)},
+    {190, 209, "PrisonerQuest", 1, "Prisoner", Vector3.new(5098, -0.3, 474)},
+    {210, 249, "PrisonerQuest", 2, "Dangerous Prisoner", Vector3.new(5654, 15, 866)},
+    {250, 274, "ColosseumQuest", 1, "Toga Warrior", Vector3.new(-1820, 51, -2740)},
+    {275, 299, "ColosseumQuest", 2, "Gladiator", Vector3.new(-1292, 56, -3339)},
+    {300, 324, "MagmaQuest", 1, "Military Soldier", Vector3.new(-5411, 11, 8454)},
+    {325, 374, "MagmaQuest", 2, "Military Spy", Vector3.new(-5802, 86, 8828)},
+    {375, 399, "FishmanQuest", 1, "Fishman Warrior", Vector3.new(60878, 18, 1543)},
+    {400, 449, "FishmanQuest", 2, "Fishman Commando", Vector3.new(61922, 18, 1493)},
+    {450, 474, "SkyExp1Quest", 1, "God's Guard", Vector3.new(-4710, 845, -1927)},
+    {475, 524, "SkyExp1Quest", 2, "Shanda", Vector3.new(-7678, 5566, -497)},
+    {525, 549, "SkyExp2Quest", 1, "Royal Squad", Vector3.new(-7624, 5658, -1467)},
+    {550, 624, "SkyExp2Quest", 2, "Royal Soldier", Vector3.new(-7836, 5645, -1790)},
+    {625, 649, "FountainQuest", 1, "Galley Pirate", Vector3.new(5551, 78, 3930)},
+    {650, 699, "FountainQuest", 2, "Galley Captain", Vector3.new(5441, 42, 4950)},
+    {700, 724, "Area1Quest", 1, "Raider", Vector3.new(-728, 52, 2345)},
+    {725, 774, "Area1Quest", 2, "Mercenary", Vector3.new(-1004, 80, 1424)},
+    {775, 799, "Area2Quest", 1, "Swan Pirate", Vector3.new(1068, 137, 1322)},
+    {800, 874, "Area2Quest", 2, "Factory Staff", Vector3.new(73, 81, -27)},
+    {875, 899, "MarineQuest3", 1, "Marine Lieutenant", Vector3.new(-2821, 75, -3070)},
+    {900, 949, "MarineQuest3", 2, "Marine Captain", Vector3.new(-1861, 80, -3254)},
+    {950, 974, "ZombieQuest", 1, "Zombie", Vector3.new(-5657, 78, -928)},
+    {975, 999, "ZombieQuest", 2, "Vampire", Vector3.new(-6037, 32, -1340)},
+    {1000, 1049, "SnowMountainQuest", 1, "Snow Trooper", Vector3.new(549, 427, -5563)},
+    {1050, 1099, "SnowMountainQuest", 2, "Winter Warrior", Vector3.new(1142, 475, -5199)},
+    {1100, 1124, "IceSideQuest", 1, "Lab Subordinate", Vector3.new(-5707, 15, -4513)},
+    {1125, 1174, "IceSideQuest", 2, "Horned Warrior", Vector3.new(-6341, 15, -5723)},
+    {1175, 1199, "FireSideQuest", 1, "Magma Ninja", Vector3.new(-5449, 76, -5808)},
+    {1200, 1249, "FireSideQuest", 2, "Lava Pirate", Vector3.new(-5213, 49, -4701)},
+    {1250, 1274, "ShipQuest1", 1, "Ship Deckhand", Vector3.new(1212, 150, 33059)},
+    {1275, 1299, "ShipQuest1", 2, "Ship Engineer", Vector3.new(919, 43, 32779)},
+    {1300, 1324, "ShipQuest2", 1, "Ship Steward", Vector3.new(919, 129, 33436)},
+    {1325, 1349, "ShipQuest2", 2, "Ship Officer", Vector3.new(1036, 181, 33315)},
+    {1350, 1374, "FrostQuest", 1, "Arctic Warrior", Vector3.new(5966, 62, -6179)},
+    {1375, 1424, "FrostQuest", 2, "Snow Lurker", Vector3.new(5407, 69, -6880)},
+    {1425, 1449, "ForgottenQuest", 1, "Sea Soldier", Vector3.new(-3028, 64, -9775)},
+    {1450, 1499, "ForgottenQuest", 2, "Water Fighter", Vector3.new(-3352, 285, -10534)},
+    {1500, 1524, "PiratePortQuest", 1, "Pirate Millionaire", Vector3.new(-245, 47, 5584)},
+    {1525, 1574, "PiratePortQuest", 2, "Pistol Billionaire", Vector3.new(-54, 83, 5947)},
+}
+
+local function getQuestInfo(lvl)
+    for _, q in ipairs(QuestMap) do
+        if lvl >= q[1] and lvl <= q[2] then
+            return q[3], q[4], q[5], CFrame.new(q[6])
+        end
+    end
+    return "MarineQuest2", 1, "Chief Petty Officer", CFrame.new(-4881, 22, 4273)
+end
+
 local function startAutoLevel()
     stopThread("AutoLevel")
     State.AutoLevel = true
     State.Threads.AutoLevel = task.spawn(function()
         while State.AutoLevel do
-            task.wait(0.25)
+            task.wait(0.3)
             pcall(function()
-                local lvl = LP:GetAttribute("Level") or 1
-                local quest, qlvl
-                if lvl <= 9 then quest="BanditQuest1" qlvl=1
-                elseif lvl <= 14 then quest="JungleQuest" qlvl=1
-                elseif lvl <= 29 then quest="JungleQuest" qlvl=2
-                elseif lvl <= 39 then quest="BuggyQuest1" qlvl=1
-                elseif lvl <= 59 then quest="BuggyQuest1" qlvl=2
-                elseif lvl <= 74 then quest="DesertQuest" qlvl=1
-                elseif lvl <= 89 then quest="DesertQuest" qlvl=2
-                elseif lvl <= 99 then quest="SnowQuest" qlvl=1
-                elseif lvl <= 119 then quest="SnowQuest" qlvl=2
-                else quest="MarineQuest2" qlvl=1 end
+                local lvl = getLevel()
+                local qName, qLvl, monName, cfMon = getQuestInfo(lvl)
                 local cur = CommF:InvokeServer("GetCurrentQuest")
-                if cur ~= quest .. qlvl then
-                    CommF:InvokeServer("StartQuest", quest, qlvl)
+                if cur ~= qName .. qLvl then
+                    CommF:InvokeServer("StartQuest", qName, qLvl)
                 end
                 local root = getRoot()
-                if root then
-                    local best, bd = nil, math.huge
-                    for _, m in pairs(workspace:GetChildren()) do
-                        if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") and m ~= getChar() then
-                            local hrp = m:FindFirstChild("HumanoidRootPart")
-                            if hrp and m.Humanoid.Health > 0 then
-                                local d = (hrp.Position - root.Position).Magnitude
-                                if d < bd and d < 4000 then bd = d best = hrp end
-                            end
+                if not root then return end
+                local best, bd = nil, math.huge
+                for _, obj in pairs(workspace:GetDescendants()) do
+                    if obj:IsA("Model") and obj ~= getChar() then
+                        local hum = obj:FindFirstChildOfClass("Humanoid")
+                        local hrp = obj:FindFirstChild("HumanoidRootPart")
+                        if hum and hrp and hum.Health > 0 and obj.Name:find(monName) then
+                            local d = (hrp.Position - root.Position).Magnitude
+                            if d < bd and d < 4000 then bd = d best = hrp end
                         end
                     end
-                    if best then
-                        tpTo(best.CFrame)
-                        attack()
-                    end
                 end
+                local targetCf = best and best.CFrame or cfMon
+                tpTo(targetCf)
+                task.wait(0.05)
+                attack()
             end)
         end
     end)
@@ -291,27 +363,27 @@ local function startAutoCandy()
             pcall(function()
                 local root = getRoot()
                 if not root then return end
-                for _, obj in pairs(workspace:GetChildren()) do
-                    local name = obj.Name:lower()
-                    if name:find("candy") or name:find("kẹo") or name:find("halloween") then
+                local best, bd = nil, math.huge
+                for _, obj in pairs(workspace:GetDescendants()) do
+                    local n = obj.Name:lower()
+                    if n:find("candy") or n:find("kẹo") or n:find("halloween") or n:find("event") then
                         local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart")
-                        if part and (part.Position - root.Position).Magnitude < 5000 then
-                            tpTo(part.CFrame)
-                            task.wait(0.15)
-                            break
+                        if part then
+                            local d = (part.Position - root.Position).Magnitude
+                            if d < bd and d < 5000 then bd = d best = part end
                         end
                     end
                 end
+                if best then tpTo(best.CFrame) task.wait(0.15) end
             end)
         end
     end)
 end
 
--- ==================== UI ====================
-local old = CoreGui:FindFirstChild("XnhauHub_Phuchoi")
+local old = CoreGui:FindFirstChild("XnhauHub_UI")
 if old then old:Destroy() end
 local gui = Instance.new("ScreenGui")
-gui.Name = "XnhauHub_Phuchoi"
+gui.Name = "XnhauHub_UI"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = CoreGui
@@ -322,42 +394,69 @@ local function corner(p, r)
     c.Parent = p
     return c
 end
-
 local function stroke(p, color, trans, thick)
     local s = Instance.new("UIStroke")
-    s.Color = color or Color3.new(1,1,1)
+    s.Color = color or Color3.new(1, 1, 1)
     s.Transparency = trans or 0.5
     s.Thickness = thick or 1.2
     s.Parent = p
     return s
 end
 
--- Main Frame
 local Main = Instance.new("Frame")
-Main.Size = UDim2.new(0, 430, 0, 290)
-Main.Position = UDim2.new(0.5, -215, 0.5, -145)
-Main.BackgroundColor3 = Color3.fromRGB(22, 24, 36)
-Main.BackgroundTransparency = 0.12
+Main.Size = UDim2.new(0, 440, 0, 300)
+Main.Position = UDim2.new(0.5, -220, 0.5, -150)
+Main.BackgroundColor3 = Color3.fromRGB(18, 22, 36)
+Main.BackgroundTransparency = 0.35
 Main.BorderSizePixel = 0
 Main.Parent = gui
 corner(Main, 14)
-local mainStroke = stroke(Main, ACCENT, 0.4, 1.5)
+stroke(Main, Color3.new(1, 1, 1), 0.45, 1.5)
 
-local GlassGrad = Instance.new("UIGradient")
-GlassGrad.Rotation = 45
-GlassGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255,255,255)),
-    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(210,230,255)),
+local Grad = Instance.new("UIGradient")
+Grad.Rotation = 45
+Grad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(200, 220, 255)),
     ColorSequenceKeypoint.new(1, ACCENT),
 })
-GlassGrad.Transparency = NumberSequence.new({
+Grad.Transparency = NumberSequence.new({
     NumberSequenceKeypoint.new(0, 0.7),
     NumberSequenceKeypoint.new(0.5, 0.88),
     NumberSequenceKeypoint.new(1, 0.75),
 })
-GlassGrad.Parent = Main
+Grad.Parent = Main
 
--- Dragging (Mouse + Touch)
+local RainLayer = Instance.new("Frame")
+RainLayer.Name = "RainLayer"
+RainLayer.Size = UDim2.new(1, 0, 1, 0)
+RainLayer.BackgroundTransparency = 1
+RainLayer.ClipsDescendants = true
+RainLayer.ZIndex = 0
+RainLayer.Parent = Main
+task.spawn(function()
+    while RainLayer and RainLayer.Parent do
+        task.wait(0.12)
+        if #RainLayer:GetChildren() < 35 then
+            local d = Instance.new("Frame")
+            d.Size = UDim2.new(0, 1, 0, math.random(12, 24))
+            d.BackgroundColor3 = Color3.new(1, 1, 1)
+            d.BackgroundTransparency = 0.6
+            d.BorderSizePixel = 0
+            d.Position = UDim2.new(math.random(), 0, -0.1, 0)
+            d.ZIndex = 0
+            d.Parent = RainLayer
+            local tw = TweenService:Create(d, TweenInfo.new(math.random(10, 22) / 10, Enum.EasingStyle.Linear), {
+                Position = UDim2.new(d.Position.X.Scale, 0, 1.1, 0)
+            })
+            tw:Play()
+            tw.Completed:Connect(function()
+                if d and d.Parent then d:Destroy() end
+            end)
+        end
+    end
+end)
+
 do
     local dragging, startPos, startInput
     Main.InputBegan:Connect(function(input)
@@ -369,402 +468,57 @@ do
                 if input.UserInputState == Enum.UserInputState.End then dragging = false end
             end)
         end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - startInput
-            Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end)
-end
-
--- Top Bar
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 42)
-TopBar.BackgroundTransparency = 1
-TopBar.Parent = Main
-
-local Logo = Instance.new("ImageLabel")
-Logo.Size = UDim2.new(0, 26, 0, 26)
-Logo.Position = UDim2.new(0, 12, 0.5, -13)
-Logo.BackgroundTransparency = 1
-Logo.Image = LOGO
-Logo.Parent = TopBar
-
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(0, 200, 1, 0)
-Title.Position = UDim2.new(0, 44, 0, 0)
-Title.BackgroundTransparency = 1
-Title.Text = "Xnhau Hub"
-Title.TextColor3 = Color3.new(1,1,1)
-Title.TextSize = 17
-Title.Font = Enum.Font.GothamBold
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = TopBar
-
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.new(0, 28, 0, 28)
-MinBtn.Position = UDim2.new(1, -36, 0.5, -14)
-MinBtn.BackgroundColor3 = Color3.fromRGB(255, 70, 70)
-MinBtn.Text = "—"
-MinBtn.TextColor3 = Color3.new(1,1,1)
-MinBtn.TextSize = 16
-MinBtn.Font = Enum.Font.GothamBold
-MinBtn.BorderSizePixel = 0
-MinBtn.Parent = TopBar
-corner(MinBtn, 7)
-
-local OpenBtn = Instance.new("TextButton")
-OpenBtn.Size = UDim2.new(0, 46, 0, 46)
-OpenBtn.Position = UDim2.new(0, 14, 0, 14)
-OpenBtn.BackgroundColor3 = Color3.fromRGB(22, 24, 36)
-OpenBtn.BackgroundTransparency = 0.15
-OpenBtn.Text = ""
-OpenBtn.BorderSizePixel = 0
-OpenBtn.Visible = false
-OpenBtn.Parent = gui
-corner(OpenBtn, 23)
-stroke(OpenBtn, ACCENT, 0.3, 1.5)
-
-local OpenLogo = Instance.new("ImageLabel")
-OpenLogo.Size = UDim2.new(0, 34, 0, 34)
-OpenLogo.Position = UDim2.new(0.5, -17, 0.5, -17)
-OpenLogo.BackgroundTransparency = 1
-OpenLogo.Image = LOGO
-OpenLogo.Parent = OpenBtn
-
-MinBtn.MouseButton1Click:Connect(function()
-    Main.Visible = false
-    OpenBtn.Visible = true
-end)
-OpenBtn.MouseButton1Click:Connect(function()
-    Main.Visible = true
-    OpenBtn.Visible = false
-end)
-
--- Sidebar
-local Side = Instance.new("Frame")
-Side.Size = UDim2.new(0, 105, 1, -50)
-Side.Position = UDim2.new(0, 8, 0, 44)
-Side.BackgroundTransparency = 1
-Side.Parent = Main
-
-local sideLayout = Instance.new("UIListLayout")
-sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
-sideLayout.Padding = UDim.new(0, 5)
-sideLayout.Parent = Side
-
--- Content
-local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1, -124, 1, -52)
-Content.Position = UDim2.new(0, 118, 0, 44)
-Content.BackgroundTransparency = 1
-Content.Parent = Main
-
--- Components
-local Pages = {}
-local TabBtns = {}
-
-local function makePage(name)
-    local p = Instance.new("ScrollingFrame")
-    p.Size = UDim2.new(1, 0, 1, 0)
-    p.BackgroundTransparency = 1
-    p.BorderSizePixel = 0
-    p.ScrollBarThickness = 2
-    p.CanvasSize = UDim2.new(0, 0, 0, 0)
-    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    p.Visible = false
-    p.Parent = Content
-    local l = Instance.new("UIListLayout")
-    l.SortOrder = Enum.SortOrder.LayoutOrder
-    l.Padding = UDim.new(0, 6)
-    l.Parent = p
-    Pages[name] = p
-    return p
-end
-
-local function makeTabBtn(name, text, order)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 34)
-    b.BackgroundColor3 = Color3.fromRGB(32, 36, 54)
-    b.BackgroundTransparency = 0.35
-    b.Text = text
-    b.TextColor3 = Color3.new(1,1,1)
-    b.TextSize = 13
-    b.Font = Enum.Font.GothamBold
-    b.BorderSizePixel = 0
-    b.LayoutOrder = order
-    b.Parent = Side
-    corner(b, 7)
-    TabBtns[name] = b
-    b.MouseButton1Click:Connect(function()
-        for k, page in pairs(Pages) do
-            page.Visible = (k == name)
-            local tb = TabBtns[k]
-            if tb then tb.BackgroundColor3 = (k == name) and ACCENT or Color3.fromRGB(32,36,54) end
-        end
-    end)
-    return b
-end
-
-local function addToggle(page, text, default, cb)
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(1, -4, 0, 38)
-    f.BackgroundColor3 = Color3.fromRGB(32, 36, 54)
-    f.BackgroundTransparency = 0.35
-    f.BorderSizePixel = 0
-    f.Parent = page
-    corner(f, 7)
-
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -56, 1, 0)
-    l.Position = UDim2.new(0, 10, 0, 0)
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = Color3.new(1,1,1)
-    l.TextSize = 13
-    l.Font = Enum.Font.Gotham
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = f
-
-    local sw = Instance.new("Frame")
-    sw.Size = UDim2.new(0, 38, 0, 20)
-    sw.Position = UDim2.new(1, -46, 0.5, -10)
-    sw.BackgroundColor3 = Color3.fromRGB(70, 75, 95)
-    sw.BorderSizePixel = 0
-    sw.Parent = f
-    corner(sw, 10)
-
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.new(0, 16, 0, 16)
-    dot.Position = UDim2.new(0, 2, 0.5, -8)
-    dot.BackgroundColor3 = Color3.new(1,1,1)
-    dot.BorderSizePixel = 0
-    dot.Parent = sw
-    corner(dot, 8)
-
-    local on = default or false
-    local function setState(v)
-        on = v
-        sw.BackgroundColor3 = v and ACCENT or Color3.fromRGB(70,75,95)
-        TweenService:Create(dot, TweenInfo.new(0.15), {Position = v and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)}):Play()
-    end
-    setState(on)
-
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, 0, 1, 0)
-    btn.BackgroundTransparency = 1
-    btn.Text = ""
-    btn.Parent = f
-    btn.MouseButton1Click:Connect(function()
-        setState(not on)
-        if cb then pcall(cb, on) end
-    end)
-    return f
-end
-
-local function addButton(page, text, cb)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -4, 0, 34)
-    b.BackgroundColor3 = ACCENT
-    b.Text = text
-    b.TextColor3 = Color3.new(1,1,1)
-    b.TextSize = 13
-    b.Font = Enum.Font.GothamBold
-    b.BorderSizePixel = 0
-    b.Parent = page
-    corner(b, 7)
-    b.MouseButton1Click:Connect(function() if cb then pcall(cb) end end)
-    return b
-end
-
-local function addSlider(page, text, min, max, default, cb)
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(1, -4, 0, 48)
-    f.BackgroundColor3 = Color3.fromRGB(32, 36, 54)
-    f.BackgroundTransparency = 0.35
-    f.BorderSizePixel = 0
-    f.Parent = page
-    corner(f, 7)
-
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -60, 0, 18)
-    l.Position = UDim2.new(0, 10, 0, 4)
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = Color3.new(1,1,1)
-    l.TextSize = 13
-    l.Font = Enum.Font.Gotham
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = f
-
-    local sw = Instance.new("Frame")
-    sw.Size = UDim2.new(0, 38, 0, 20)
-    sw.Position = UDim2.new(1, -46, 0.5, -10)
-    sw.BackgroundColor3 = Color3.fromRGB(70, 75, 95)
-    sw.BorderSizePixel = 0
-    sw.Parent = f
-    corner(sw, 10)
-
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.new(0, 16, 0, 16)
-    dot.Position = UDim2.new(0, 2, 0.5, -8)
-    dot.BackgroundColor3 = Color3.new(1,1,1)
-    dot.BorderSizePixel = 0
-    dot.Parent = sw
-    corner(dot, 8)
-
-    local on = default or false
-    local function setState(v)
-        on = v
-        sw.BackgroundColor3 = v and ACCENT or Color3.fromRGB(70,75,95)
-        TweenService:Create(dot, TweenInfo.new(0.15), {Position = v and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)}):Play()
-    end
-    setState(on)
-
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, 0, 1, 0)
-    btn.BackgroundTransparency = 1
-    btn.Text = ""
-    btn.Parent = f
-    btn.MouseButton1Click:Connect(function()
-        setState(not on)
-        if cb then pcall(cb, on) end
-    end)
-    return f
-end
-
-local function addButton(page, text, cb)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -4, 0, 34)
-    b.BackgroundColor3 = ACCENT
-    b.Text = text
-    b.TextColor3 = Color3.new(1,1,1)
-    b.TextSize = 13
-    b.Font = Enum.Font.GothamBold
-    b.BorderSizePixel = 0
-    b.Parent = page
-    corner(b, 7)
-    b.MouseButton1Click:Connect(function() if cb then pcall(cb) end end)
-    return b
-end
-
-local function addSlider(page, text, min, max, default, cb)
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(1, -4, 0, 48)
-    f.BackgroundColor3 = Color3.fromRGB(32, 36, 54)
-    f.BackgroundTransparency = 0.35
-    f.BorderSizePixel = 0
-    f.Parent = page
-    corner(f, 7)
-
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -60, 0, 18)
-    l.Position = UDim2.new(0, 10, 0, 4)
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = Color3.new(1,1,1)
-    l.TextSize = 13
-    l.Font = Enum.Font.Gotham
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = f
-
-    local valL = Instance.new("TextLabel")
-    valL.Size = UDim2.new(0, 50, 0, 18)
-    valL.Position = UDim2.new(1, -56, 0, 4)
-    valL.BackgroundTransparency = 1
-    valL.Text = tostring(default)
-    valL.TextColor3 = ACCENT
-    valL.TextSize = 13
-    valL.Font = Enum.Font.GothamBold
-    valL.TextXAlignment = Enum.TextXAlignment.Right
-    valL.Parent = f
-
-    local track = Instance.new("Frame")
-    track.Size = UDim2.new(1, -20, 0, 7)
-    track.Position = UDim2.new(0, 10, 0, 30)
-    track.BackgroundColor3 = Color3.fromRGB(70, 75, 95)
-    track.BorderSizePixel = 0
-    track.Parent = f
-    corner(track, 4)
-
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.new(0, 0, 1, 0)
-    fill.BackgroundColor3 = ACCENT
-    fill.BorderSizePixel = 0
-    fill.Parent = track
-    corner(fill, 4)
-
-    local val = default
-    local function update(v)
-        val = math.clamp(v, min, max)
-        local pct = (val - min) / (max - min)
-        fill.Size = UDim2.new(pct, 0, 1, 0)
-        valL.Text = tostring(math.floor(val))
-        if cb then pcall(cb, val) end
-    end
-    update(default)
-
-    local drag = false
-    local function setFromX(x)
-        local rel = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-        update(min + rel * (max - min))
-    end
-
-    track.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            drag = true
-            setFromX(i.Position.X)
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(i)
-        if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            setFromX(i.Position.X)
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            drag = false
-        end
-    end)
-
-    return f
-end
-
--- Pages & Tabs
+   -- === PHẦN 2: Tabs + Chức năng ===
 local pageMain = makePage("Main")
 local pageFarm = makePage("Farm")
-local pageESP  = makePage("ESP")
-local pageTP   = makePage("TP")
-local pageCfg  = makePage("Cfg")
+local pageESP = makePage("ESP")
+local pageTP = makePage("TP")
+local pageCfg = makePage("Cfg")
 
 makeTabBtn("Main", "⚡ Chính", 1)
 makeTabBtn("Farm", "🌾 Farm", 2)
-makeTabBtn("ESP",  "👁 ESP",  3)
-makeTabBtn("TP",   "🗺 Tele", 4)
-makeTabBtn("Cfg",  "⚙ Cài đặt", 5)
+makeTabBtn("ESP", "👁 ESP", 3)
+makeTabBtn("TP", "🗺 Tele", 4)
+makeTabBtn("Cfg", "⚙ Cài đặt", 5)
 
--- Main page
+-- Main
 addButton(pageMain, "🚀 Fix Lag (Tối ưu đồ họa)", fixLag)
 addToggle(pageMain, "Noclip (xuyên tường)", false, function(v) setNoclip(v) end)
-addSlider(pageMain, "Speed", 16, 300, 16, function(v)
-    State.Speed = v
-    applySpeedJump()
-end)
-addSlider(pageMain, "Jump", 50, 500, 50, function(v)
-    State.Jump = v
-    applySpeedJump()
-end)
+addSlider(pageMain, "Speed", 16, 300, 16, function(v) State.Speed = v applySpeedJump() end)
+addSlider(pageMain, "Jump", 50, 500, 50, function(v) State.Jump = v applySpeedJump() end)
 
--- Farm page
+-- Farm
 addToggle(pageFarm, "Auto Farm Level", false, function(v)
     if v then startAutoLevel() else stopThread("AutoLevel") end
 end)
 addToggle(pageFarm, "Auto Farm Kẹo", false, function(v)
     if v then startAutoCandy() else stopThread("AutoCandy") end
 end)
+addToggle(pageFarm, "Auto Chest", false, function(v)
+    State.AutoChest = v
+    if v then
+        task.spawn(function()
+            while State.AutoChest do
+                task.wait(0.5)
+                local root = getRoot()
+                if root then
+                    for _, c in pairs(CollectionService:GetTagged("_ChestTagged")) do
+                        if not c:GetAttribute("IsDisabled") then
+                            local part = c:IsA("BasePart") and c or c:FindFirstChildWhichIsA("BasePart")
+                            if part and (part.Position - root.Position).Magnitude < 3000 then
+                                tpTo(part.CFrame)
+                                task.wait(0.2)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end)
 
--- ESP page
+-- ESP
 addToggle(pageESP, "ESP Mob (Xuyên đảo + HP)", false, function(v)
     State.ESPMob = v
     if not v then
@@ -781,45 +535,47 @@ addToggle(pageESP, "ESP Player (Xuyên đảo + HP)", false, function(v)
         end
     end
 end)
+addToggle(pageESP, "ESP Chest", false, function(v)
+    State.ESPChest = v
+    if not v then
+        for k in pairs(State.ESPObjects) do
+            if type(k) == "string" and k:find("^c_") then removeESP(k) end
+        end
+    end
+end)
 
--- Teleport page theo Sea
-local function addTP(name, pos)
-    addButton(pageTP, "TP: " .. name, function()
-        requestEntrance(pos)
-        tpTo(CFrame.new(pos))
-    end)
-end
-
+-- TP theo Sea
 local sea = getSea()
 if sea == 1 then
-    addTP("Main Island", Vector3.new(0, 100, 0))
-    addTP("Pirate Village", Vector3.new(1050, 100, 1600))
-    addTP("Desert", Vector3.new(2400, 100, 1800))
-    addTP("Snow Island", Vector3.new(1300, 100, -1500))
-    addTP("Marine Ford", Vector3.new(-1300, 100, -2600))
-    addTP("Jungle", Vector3.new(-1600, 50, 150))
-    addTP("Sky Area", Vector3.new(-4607, 872, -1667))
-    addTP("Underwater City", Vector3.new(61163, 11, 1819))
+    makeTPButton(pageTP, "Main Island", Vector3.new(0, 100, 0))
+    makeTPButton(pageTP, "Pirate Village", Vector3.new(1050, 100, 1600))
+    makeTPButton(pageTP, "Desert", Vector3.new(2400, 100, 1800))
+    makeTPButton(pageTP, "Snow Island", Vector3.new(1300, 100, -1500))
+    makeTPButton(pageTP, "Marine Ford", Vector3.new(-1300, 100, -2600))
+    makeTPButton(pageTP, "Jungle", Vector3.new(-1600, 50, 150))
+    makeTPButton(pageTP, "Sky Area", Vector3.new(-4607, 872, -1667))
+    makeTPButton(pageTP, "Underwater City", Vector3.new(61163, 11, 1819))
 elseif sea == 2 then
-    addTP("Kingdom of Rose", Vector3.new(-500, 100, 6000))
-    addTP("Fountain City", Vector3.new(5500, 100, -1500))
-    addTP("Temple of Time", Vector3.new(28310, 14895, 109))
-    addTP("Graveyard", Vector3.new(-6000, 50, -1500))
-    addTP("Snow Mountain", Vector3.new(600, 400, -5372))
-    addTP("Forgotten Island", Vector3.new(-3054, 235, -10142))
+    makeTPButton(pageTP, "Kingdom of Rose", Vector3.new(-500, 100, 6000))
+    makeTPButton(pageTP, "Fountain City", Vector3.new(5500, 100, -1500))
+    makeTPButton(pageTP, "Temple of Time", Vector3.new(28310, 14895, 109))
+    makeTPButton(pageTP, "Graveyard", Vector3.new(-6000, 50, -1500))
+    makeTPButton(pageTP, "Snow Mountain", Vector3.new(600, 400, -5372))
+    makeTPButton(pageTP, "Forgotten Island", Vector3.new(-3054, 235, -10142))
 else
-    addTP("Pirate Port", Vector3.new(-450, 107, 5950))
-    addTP("Deep Forest", Vector3.new(-13234, 331, -7625))
-    addTP("Haunted Island", Vector3.new(-9479, 141, 5566))
-    addTP("Cake Island", Vector3.new(-2021, 37, -12028))
-    addTP("Tiki Island", Vector3.new(-16547, 61, -173))
+    makeTPButton(pageTP, "Pirate Port", Vector3.new(-450, 107, 5950))
+    makeTPButton(pageTP, "Deep Forest", Vector3.new(-13234, 331, -7625))
+    makeTPButton(pageTP, "Haunted Island", Vector3.new(-9479, 141, 5566))
+    makeTPButton(pageTP, "Cake Island", Vector3.new(-2021, 37, -12028))
+    makeTPButton(pageTP, "Tiki Island", Vector3.new(-16547, 61, -173))
 end
 
--- Cfg page
-addSlider(pageCfg, "Tốc độ Teleport (Bay)", 100, 500, 220, function(v)
-    State.TeleSpeed = v
-end)
-addButton(pageCfg, "Ẩn / Hiện UI (Thu nhỏ)", function()
+-- Cfg
+addSlider(pageCfg, "Tốc độ Teleport (Bay)", 100, 500, 220, function(v) State.TeleSpeed = v end)
+addButton(pageCfg, "TP về Spawn", function() tpTo(CFrame.new(0, 100, 0)) end)
+addButton(pageCfg, "Reset nhân vật", function() local h = getHum() if h then h.Health = 0 end end)
+addButton(pageCfg, "Bật/Tắt Buso Haki", function() if CommF then pcall(function() CommF:InvokeServer("Buso") end) end end)
+addButton(pageCfg, "Ẩn / Hiện UI", function()
     Main.Visible = not Main.Visible
     OpenBtn.Visible = not Main.Visible
 end)
@@ -832,7 +588,7 @@ end)
 TabBtns["Main"].BackgroundColor3 = ACCENT
 Pages["Main"].Visible = true
 
--- Anti-AFK
+-- Anti-AFK tự động
 LP.Idled:Connect(function()
     VirtualUser:CaptureController()
     VirtualUser:ClickButton2(Vector2.new())
