@@ -468,7 +468,7 @@ do
                 if input.UserInputState == Enum.UserInputState.End then dragging = false end
             end)
         end
-   -- === PHẦN 2: Tabs + Chức năng ===
+-- === PHẦN 2: Tabs + Chức năng ===
 local pageMain = makePage("Main")
 local pageFarm = makePage("Farm")
 local pageESP = makePage("ESP")
